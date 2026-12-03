@@ -1,0 +1,480 @@
+diff --git a/core/CMakeLists.txt b/core/CMakeLists.txt
+--- a/core/CMakeLists.txt
++++ b/core/CMakeLists.txt
+@@ -74,11 +74,12 @@
+ endif (OPT_OVERRIDE_STD_FILESYSTEM)
+ 
+ if (MSVC)
++    set(SDRPP_POTHOS_SDK "C:/Program Files/PothosSDR" CACHE PATH "PothosSDR SDK path")
+     # Lib path
+-    target_link_directories(sdrpp_core PUBLIC "C:/Program Files/PothosSDR/lib/")
++    target_link_directories(sdrpp_core PUBLIC "${SDRPP_POTHOS_SDK}/lib/")
+ 
+     # Misc headers
+-    target_include_directories(sdrpp_core PUBLIC "C:/Program Files/PothosSDR/include/")
++    target_include_directories(sdrpp_core PUBLIC "${SDRPP_POTHOS_SDK}/include/")
+ 
+     # Volk
+     target_link_libraries(sdrpp_core PUBLIC volk)
+@@ -167,4 +168,4 @@
+ # cmake .. "-DCMAKE_TOOLCHAIN_FILE=C:/dev/vcpkg/scripts/buildsystems/vcpkg.cmake"
+ 
+ # Install directives
+-install(TARGETS sdrpp_core DESTINATION lib)
+\ No newline at end of file
++install(TARGETS sdrpp_core DESTINATION lib)
+diff --git a/core/src/core.cpp b/core/src/core.cpp
+--- a/core/src/core.cpp
++++ b/core/src/core.cpp
+@@ -3,6 +3,7 @@
+ #include <stdio.h>
+ #include <gui/main_window.h>
+ #include <gui/style.h>
++#include <gui/locale.h>
+ #include <gui/gui.h>
+ #include <gui/icons.h>
+ #include <version.h>
+@@ -380,6 +381,7 @@
+     SmGui::init(false);
+ 
+     if (!style::loadFonts(resDir)) { return -1; }
++    gui::locale::load(resDir);
+     thememenu::init(resDir);
+     LoadingScreen::init();
+ 
+diff --git a/core/src/gui/locale.cpp b/core/src/gui/locale.cpp
+new file mode 100644
+--- /dev/null
++++ b/core/src/gui/locale.cpp
+@@ -0,0 +1,60 @@
++#include "locale.h"
++
++#include <fstream>
++#include <map>
++#include <string>
++#include <string_view>
++
++#include <json.hpp>
++#include <utils/flog.h>
++
++namespace gui::locale {
++    static std::map<std::string, std::string, std::less<>> translations;
++
++    void load(const std::filesystem::path& resources) {
++        const auto packPath = resources / "locales" / "ru" / "labels.json";
++        std::ifstream input(packPath, std::ios::binary);
++        auto loadedPath = packPath;
++        if (!input) {
++            loadedPath = resources / "ru.json";
++            input.open(loadedPath, std::ios::binary);
++        }
++        translations.clear();
++        if (!input) {
++            return;
++        }
++
++        const auto dictionary = nlohmann::json::parse(input, nullptr, false);
++        if (!dictionary.is_object()) {
++            flog::warn("Invalid localization file {0}. Using English interface labels.", loadedPath.string());
++            return;
++        }
++
++        for (auto item = dictionary.begin(); item != dictionary.end(); ++item) {
++            if (!item->is_string()) {
++                continue;
++            }
++            const auto& text = item->get_ref<const std::string&>();
++            if (!text.empty() && text.find('\0') == std::string::npos) {
++                translations.emplace(item.key(), text);
++            }
++        }
++        flog::info("Loaded {0} Russian interface labels from {1}.", translations.size(), loadedPath.string());
++    }
++
++    bool translate(const char*& begin, const char*& end) {
++        if (translations.empty() || !begin || begin == end) {
++            return false;
++        }
++
++        const auto label = end ? std::string_view(begin, end - begin) : std::string_view(begin);
++        const auto match = translations.find(label);
++        if (match == translations.end()) {
++            return false;
++        }
++
++        begin = match->second.c_str();
++        end = begin + match->second.size();
++        return true;
++    }
++}
+diff --git a/core/src/gui/locale.h b/core/src/gui/locale.h
+new file mode 100644
+--- /dev/null
++++ b/core/src/gui/locale.h
+@@ -0,0 +1,11 @@
++#pragma once
++
++#include <filesystem>
++
++namespace gui::locale {
++    void load(const std::filesystem::path& resources);
++
++    // Translates the displayed range after the caller has resolved the widget ID.
++    // Both pointers continue to refer to valid text for the lifetime of the UI.
++    bool translate(const char*& begin, const char*& end);
++}
+diff --git a/core/src/imgui/imgui.cpp b/core/src/imgui/imgui.cpp
+--- a/core/src/imgui/imgui.cpp
++++ b/core/src/imgui/imgui.cpp
+@@ -808,6 +808,7 @@
+ #endif
+ 
+ #include "imgui.h"
++#include <gui/locale.h>
+ #ifndef IMGUI_DISABLE
+ 
+ #ifndef IMGUI_DEFINE_MATH_OPERATORS
+@@ -2977,6 +2978,7 @@
+     if (hide_text_after_hash)
+     {
+         text_display_end = FindRenderedTextEnd(text, text_end);
++        gui::locale::translate(text, text_display_end);
+     }
+     else
+     {
+@@ -3046,6 +3048,9 @@
+     const int text_len = (int)(text_display_end - text);
+     if (text_len == 0)
+         return;
++
++    if (gui::locale::translate(text, text_display_end))
++        text_size_if_known = nullptr;
+ 
+     ImGuiContext& g = *GImGui;
+     ImGuiWindow* window = g.CurrentWindow;
+@@ -4920,7 +4925,10 @@
+ 
+     const char* text_display_end;
+     if (hide_text_after_double_hash)
++    {
+         text_display_end = FindRenderedTextEnd(text, text_end);      // Hide anything after a '##' string
++        gui::locale::translate(text, text_display_end);
++    }
+     else
+         text_display_end = text_end;
+ 
+diff --git a/core/src/imgui/imgui_widgets.cpp b/core/src/imgui/imgui_widgets.cpp
+--- a/core/src/imgui/imgui_widgets.cpp
++++ b/core/src/imgui/imgui_widgets.cpp
+@@ -33,6 +33,7 @@
+ #endif
+ 
+ #include "imgui.h"
++#include <gui/locale.h>
+ #ifndef IMGUI_DISABLE
+ 
+ #ifndef IMGUI_DEFINE_MATH_OPERATORS
+@@ -159,9 +160,10 @@
+         text = text_end = "";
+ 
+     // Calculate length
+-    const char* text_begin = text;
+     if (text_end == NULL)
+         text_end = text + strlen(text); // FIXME-OPT
++    gui::locale::translate(text, text_end);
++    const char* text_begin = text;
+ 
+     const ImVec2 text_pos(window->DC.CursorPos.x, window->DC.CursorPos.y + window->DC.CurrLineTextBaseOffset);
+     const float wrap_pos_x = window->DC.TextWrapPos;
+diff --git a/root/res/locales/ru/labels.json b/root/res/locales/ru/labels.json
+new file mode 100644
+--- /dev/null
++++ b/root/res/locales/ru/labels.json
+@@ -0,0 +1,287 @@
++{
++  "Source": "Источник",
++  "Display": "Отображение",
++  "Radio": "Радио",
++  "Recorder": "Запись",
++  "Sinks": "Выходы",
++  "Frequency Manager": "Список частот",
++  "Scanner": "Сканер",
++  "Band Plan": "План частот",
++  "VFO Color": "Цвет VFO",
++  "Theme": "Тема",
++  "Module Manager": "Модули",
++  "Debug": "Отладка",
++  "Refresh": "Обновить",
++  "Direct Sampling": "Прямая оцифровка",
++  "Disabled": "Выкл.",
++  "Enabled": "Включено",
++  "PPM Correction": "Поправка, ppm",
++  "Gain": "Усиление",
++  "Bias T": "Питание антенны",
++  "Offset Tuning": "Настройка со сдвигом",
++  "RTL AGC": "АРУ RTL",
++  "Tuner AGC": "АРУ тюнера",
++  "IQ Correction": "Коррекция I/Q",
++  "Invert IQ": "Инверсия I/Q",
++  "Offset mode": "Режим сдвига",
++  "Offset": "Сдвиг",
++  "Decimation": "Децимация",
++  "Manual": "Вручную",
++  "None": "Нет",
++  "Zoom": "Масш.",
++  "Max": "Макс.",
++  "Min": "Мин.",
++  "Waterfall": "Водопад",
++  "Show Waterfall": "Показывать водопад",
++  "Full Waterfall Update": "Полное обновление водопада",
++  "Lock Menu Order": "Закрепить порядок панелей",
++  "Menu Order Locked!": "Порядок панелей закреплён",
++  "FFT Hold": "Удержание пиков БПФ",
++  "FFT Smoothing": "Сглаживание БПФ",
++  "SNR Smoothing": "Сглаживание SNR",
++  "High-DPI Scaling": "Масштаб интерфейса",
++  "FFT Framerate": "Частота кадров БПФ",
++  "FFT Size": "Размер БПФ",
++  "FFT Window": "Оконная функция БПФ",
++  "Color Map": "Палитра",
++  "Position": "Положение",
++  "Top": "Сверху",
++  "Bottom": "Снизу",
++  "Dark": "Тёмная",
++  "Light": "Светлая",
++  "Auto Color": "Автоцвет",
++  "Clear All": "Очистить всё",
++  "Sample Rate": "Частота отсчётов",
++  "Samplerate": "Частота отсчётов",
++  "Bandwidth": "Полоса",
++  "Filter": "Фильтр",
++  "Snap Interval": "Шаг настройки",
++  "Bandwidth Limit": "Предел полосы",
++  "De-emphasis": "Деэмфазис",
++  "Squelch": "Шумоподавитель",
++  "Squelch Mode": "Режим шумоподавителя",
++  "Squelch Level": "Порог шумоподавителя",
++  "Carrier AGC": "АРУ несущей",
++  "AGC Attack": "Атака АРУ",
++  "AGC Decay": "Спад АРУ",
++  "IF Noise Reduction": "Шумоподавление ПЧ",
++  "Noise Blanker": "Устранение импульсов",
++  "Noise Blanker Level": "Уровень импульсов",
++  "High Pass": "ФВЧ",
++  "Low Pass": "ФНЧ",
++  "Stereo": "Стерео",
++  "Decode RDS": "Декодировать RDS",
++  "RDS Incremental Update": "Обновлять RDS по мере приёма",
++  "Off": "Выкл.",
++  "On": "Вкл.",
++  "Auto": "Авто",
++  "Audio": "Звук",
++  "Baseband": "Полоса I/Q",
++  "Name template": "Шаблон имени",
++  "Time zone": "Часовой пояс",
++  "Container": "Контейнер",
++  "Sample type": "Тип отсчётов",
++  "Stream": "Поток",
++  "Ignore silence": "Пропускать тишину",
++  "Record": "Записать",
++  "Stop": "Стоп",
++  "Start": "Пуск",
++  "Pause": "Пауза",
++  "Idle": "Ожидание",
++  "Idle --:--:--": "Ожидание --:--:--",
++  "Local": "Местное",
++  "Name": "Имя",
++  "Type": "Тип",
++  "Mode": "Режим",
++  "Bookmark": "Закладка",
++  "Bookmark display mode": "Показ закладок",
++  "Select displayed lists": "Выбрать списки",
++  "Frequency": "Частота",
++  "Level": "Уровень",
++  "Interval": "Интервал",
++  "Add": "Добавить",
++  "Edit": "Изменить",
++  "Remove": "Удалить",
++  "Rename": "Переименовать",
++  "Import": "Импорт",
++  "Export": "Экспорт",
++  "Apply": "Применить",
++  "OK": "ОК",
++  "Ok": "ОК",
++  "Cancel": "Отмена",
++  "Close": "Закрыть",
++  "Yes": "Да",
++  "No": "Нет",
++  "Protocol": "Протокол",
++  "TCP (Client)": "TCP (клиент)",
++  "TCP (Server)": "TCP (сервер)",
++  "Packet size": "Размер пакета",
++  "Controlled Recorder": "Управляемая запись",
++  "Controlled VFO": "Управляемый VFO",
++  "Listen on startup": "Слушать при запуске",
++  "Listening": "Ожидание подключений",
++  "Connected": "Подключено",
++  "Connect": "Подключить",
++  "Disconnect": "Отключить",
++  "Sending": "Отправка",
++  "Tuning": "Настройка",
++  "Tuning Time (ms)": "Время настройки, мс",
++  "Linger Time (ms)": "Задержка, мс",
++  "Status:": "Состояние:",
++  "Status: Idle": "Состояние: ожидание",
++  "Status: Receiving": "Состояние: приём",
++  "Status: Scanning": "Состояние: сканирование",
++  "Status: Tuning": "Состояние: настройка",
++  "Restart required.": "Требуется перезапуск.",
++  "The given name is reserved.": "Это имя зарезервировано.",
++  "An offset with the given name already exists.": "Сдвиг с таким именем уже существует.",
++  "Deleting selected bookmaks. Are you sure?": "Удалить выбранные закладки?",
++  "Credits": "О программе",
++  "Contributors": "Участники",
++  "Libraries": "Библиотеки",
++  "Patrons": "Спонсоры",
++  "Hardware Donators": "Предоставили оборудование",
++  "Show demo window": "Показать демо-окно",
++  "Bypass buffering": "Без буферизации",
++  "WF Single Click": "Настройка по одному щелчку",
++  "Advanced RDS Info": "Подробные данные RDS",
++  "Any": "Любой",
++  "Country Code": "Код страны",
++  "CTCSS (Decode Only)": "CTCSS (только декодирование)",
++  "CTCSS (Mute)": "CTCSS (блокировка звука)",
++  "CTCSS Tone": "Тон CTCSS",
++  "Europe": "Европа",
++  "Music": "Музыка",
++  "Narrow Band": "Узкая полоса",
++  "Noise blanker (W.I.P.)": "Импульсный фильтр (в разработке)",
++  "North America": "Северная Америка",
++  "PI Code": "Код PI",
++  "Program Coverage": "Охват программы",
++  "Program Type": "Тип программы",
++  "Received Tone:": "Принятый тон:",
++  "Reference Number": "Номер ссылки",
++  "Tone Frequency": "Частота тона",
++  "Voice": "Речь",
++  "ADC Reg": "Регистр АЦП",
++  "ADC Value": "Значение АЦП",
++  "AGC": "АРУ",
++  "AGC Mode": "Режим АРУ",
++  "Amp": "Усилитель",
++  "Amp Enabled": "Усилитель включён",
++  "Antenna": "Антенна",
++  "Antenna Path": "Антенный тракт",
++  "Antenna Port": "Антенный разъём",
++  "Attack": "Атака",
++  "Attenuation": "Ослабление",
++  "Bias-T": "Питание антенны",
++  "Calibrate": "Калибровать",
++  "Channel": "Канал",
++  "Channel 1": "Канал 1",
++  "Channel 2": "Канал 2",
++  "Channel 3": "Канал 3",
++  "Channel 4": "Канал 4",
++  "Channel 5": "Канал 5",
++  "Channel 6": "Канал 6",
++  "Channel 7": "Канал 7",
++  "Channel 8": "Канал 8",
++  "Clock": "Тактовый сигнал",
++  "Clock Source": "Источник тактового сигнала",
++  "Clockgen Reg": "Регистр тактового генератора",
++  "Clockgen Value": "Значение тактового генератора",
++  "Compressed": "Сжатый",
++  "Compression": "Сжатие",
++  "Consumer": "Клиент",
++  "DAB Notch": "Режекторный фильтр DAB",
++  "Daughterboard": "Дочерняя плата",
++  "Decay": "Спад",
++  "Decay Delay": "Задержка спада",
++  "Decay Threshold": "Порог спада",
++  "Device currently unsupported": "Устройство пока не поддерживается",
++  "Dithering": "Дизеринг",
++  "External": "Внешний",
++  "External Gain": "Внешнее усиление",
++  "FM Notch": "Режекторный фильтр FM",
++  "FM/MW Notch": "Фильтр FM и СВ",
++  "MW/FM Notch": "Фильтр СВ и FM",
++  "Fast Attack": "Быстрая атака",
++  "Slow Attack": "Медленная атака",
++  "Float32 Mode": "Режим Float32",
++  "Free": "Ручной",
++  "Full IQ": "Полный поток I/Q",
++  "Gain Mode": "Режим усиления",
++  "Gain control mode": "Режим управления усилением",
++  "HF LNA": "МШУ КВ",
++  "High Linearity": "Высокая линейность",
++  "Hybrid": "Гибридный",
++  "I branch": "Канал I",
++  "Q branch": "Канал Q",
++  "IF AGC": "АРУ ПЧ",
++  "IF Gain": "Усиление ПЧ",
++  "IF Mode": "Режим ПЧ",
++  "IF Frequency": "Частота ПЧ",
++  "Internal": "Внутренний",
++  "On-Board": "Встроенный",
++  "LNA AGC": "АРУ МШУ",
++  "LNA Gain": "Усиление МШУ",
++  "LO Mode": "Режим гетеродина",
++  "Linear": "Линейный",
++  "Low Noise": "Малый шум",
++  "Mixer AGC": "АРУ смесителя",
++  "Mixer Gain": "Усиление смесителя",
++  "No device available": "Устройства недоступны",
++  "Not connected": "Нет подключения",
++  "Not connected (--.--- Mbit/s)": "Нет подключения (--.--- Мбит/с)",
++  "Oscillator": "Генератор",
++  "Parameters": "Параметры",
++  "Peak": "Пик",
++  "Phase Noise": "Фазовый шум",
++  "Port 1": "Порт 1",
++  "Port 2": "Порт 2",
++  "Power": "Мощность",
++  "Preamp": "Предусилитель",
++  "Preamp Mode": "Режим предусилителя",
++  "Preselector": "Преселектор",
++  "RX Channel": "Канал приёма",
++  "RX Port": "Порт приёма",
++  "Raw": "Сырые данные",
++  "Read": "Читать",
++  "Ref Level": "Опорный уровень",
++  "Reference": "Опора",
++  "Sample bit depth": "Разрядность отсчётов",
++  "Sensitive": "Чувствительный",
++  "Setpoint": "Заданное значение",
++  "Shutdown": "Выключить",
++  "Source [REMOTE]": "Источник [удалённый]",
++  "Speed": "Скорость",
++  "Spurs": "Побочные сигналы",
++  "Synth Freq": "Частота синтезатора",
++  "Synth Reg": "Регистр синтезатора",
++  "Synth Value": "Значение синтезатора",
++  "This server is already in use.": "Сервер уже используется.",
++  "Tune": "Настроить",
++  "Tuner Reg": "Регистр тюнера",
++  "Tuner Value": "Значение тюнера",
++  "USB Compression": "Сжатие данных USB",
++  "VGA Gain": "Усиление VGA",
++  "Warning: Samplerate not applied yet": "Частота отсчётов ещё не применена",
++  "Write": "Записать",
++  "Broken modulation": "Нарушена модуляция",
++  "Clear logs": "Очистить журнал",
++  "Color Mode": "Цветовой режим",
++  "Data Type": "Тип данных",
++  "Destination": "Назначение",
++  "Encryption": "Шифрование",
++  "Fast Lock": "Быстрый захват",
++  "Hide logs": "Скрыть журнал",
++  "Horizontal Sync:": "Горизонтальная синхронизация:",
++  "Locked": "Захвачено",
++  "Not locked": "Захвата нет",
++  "Receiving": "Приём",
++  "Show Messages": "Показать сообщения",
++  "Show Reference Lines": "Показать опорные линии",
++  "Show logs": "Показать журнал",
++  "Vertical Sync:": "Вертикальная синхронизация:",
++  "Countdown": "Обратный отсчёт",
++  "Disconnected": "Отключено",
++  "Recording": "Идёт запись"
++}

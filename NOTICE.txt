@@ -1,0 +1,7 @@
+© 2026 TimohaChampion — русская локализация и изменения загрузчика перевода, 3 декабря 2026 года.
+https://github.com/TimohaChampion/sdrpp-ru
+
+Оригинальный SDR++ — AlexandreRouma и участники проекта.
+https://github.com/AlexandreRouma/SDRPlusPlus
+
+Лицензия GNU GPL v3.
