@@ -4,7 +4,7 @@
 
 ## Установка
 
-1. Возьмите официальную SDR++ 1.3.2 для Windows x64 с отметкой `Built at 21:21:29, Nov 18 2026`. Это сборка коммита [`bad387c`](https://github.com/AlexandreRouma/SDRPlusPlus/commit/bad387c032d7299b6927a0c462cf98eaedaba835). [Запуск сборки на GitHub Actions](https://github.com/AlexandreRouma/SDRPlusPlus/actions/runs/44399354243)
+1. Возьмите официальную SDR++ 1.3.2 для Windows x64 с отметкой `Built at 21:21:29, Nov 18 2026`. Это сборка коммита [`bad387c`](https://github.com/AlexandreRouma/SDRPlusPlus/commit/bad387c032d7299b6927a0c462cf98eaedaba835). На [странице сборки GitHub Actions](https://github.com/AlexandreRouma/SDRPlusPlus/actions/runs/44399354243#artifacts) войдите в GitHub и скачайте `sdrpp_windows_x64` из раздела **Artifacts**. Артефакт доступен до 16 февраля 2027 года. Из скачанного архива извлеките `sdrpp_windows_x64.zip`, проверьте его по SHA-256 ниже и распакуйте в отдельную папку.
 2. Соберите загрузчик по инструкции ниже и замените `sdrpp_core.dll` в отдельной копии официальной SDR++.
 3. [Скачайте языковой пакет](./SDRpp-RU-language-pack.zip?raw=1). Скопируйте папку `ru` в `res/locales` внутри этой копии и перезапустите SDR++.
 
